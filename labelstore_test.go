@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -80,4 +82,42 @@ func TestGetLabelsCM(t *testing.T) {
 			assert.Equal(t, tc.skip, skip)
 		})
 	}
+}
+
+func TestConfigMapHandlerConnectPreservesMixedCaseGroups(t *testing.T) {
+	tmpDir := t.TempDir()
+	cfgDir := filepath.Join(tmpDir, "configs")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	labelsYAML := `/DevOps:
+  '#cluster-wide': true
+TeamAlpha:
+  ns-alpha: true
+`
+	if err := os.WriteFile(filepath.Join(cfgDir, "labels.yaml"), []byte(labelsYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(tmpDir); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(origWD) }()
+
+	cmh := &ConfigMapHandler{}
+	if err := cmh.Connect(App{}); err != nil {
+		t.Fatalf("Connect returned unexpected error: %v", err)
+	}
+
+	labels, skip := cmh.GetLabels(OAuthToken{PreferredUsername: "user@example.org", Groups: []string{"/DevOps"}})
+	assert.True(t, skip, "expected /DevOps group to grant cluster-wide access")
+	assert.Nil(t, labels)
+
+	teamLabels, teamSkip := cmh.GetLabels(OAuthToken{PreferredUsername: "user@example.org", Groups: []string{"TeamAlpha"}})
+	assert.False(t, teamSkip)
+	assert.Equal(t, map[string]bool{"ns-alpha": true}, teamLabels)
 }

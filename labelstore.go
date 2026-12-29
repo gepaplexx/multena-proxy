@@ -11,6 +11,7 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/go-sql-driver/mysql"
 	"github.com/spf13/viper"
+	"gopkg.in/yaml.v3"
 )
 
 // Labelstore represents an interface defining methods for connecting to a
@@ -58,21 +59,20 @@ func (c *ConfigMapHandler) Connect(_ App) error {
 	if err != nil {
 		return err
 	}
-	err = v.Unmarshal(&c.labels)
+	labels, err := loadLabelsFromFile(v.ConfigFileUsed())
 	if err != nil {
 		log.Fatal().Err(err).Msg("Error while unmarshalling config file")
 		return err
 	}
+	c.labels = labels
 	v.OnConfigChange(func(e fsnotify.Event) {
 		log.Info().Str("file", e.Name).Msg("Config file changed")
-		err = v.MergeInConfig()
+		labels, err := loadLabelsFromFile(v.ConfigFileUsed())
 		if err != nil {
 			log.Fatal().Err(err).Msg("Error while unmarshalling config file")
+			return
 		}
-		err = v.Unmarshal(&c.labels)
-		if err != nil {
-			log.Fatal().Err(err).Msg("Error while unmarshalling config file")
-		}
+		c.labels = labels
 	})
 	v.WatchConfig()
 	log.Debug().Any("labels", c.labels).Msg("")
@@ -175,4 +175,16 @@ func (m *MySQLHandler) GetLabels(token OAuthToken) (map[string]bool, bool) {
 		}
 	}
 	return labels, false
+}
+
+func loadLabelsFromFile(path string) (map[string]map[string]bool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	labels := make(map[string]map[string]bool)
+	if err := yaml.Unmarshal(data, &labels); err != nil {
+		return nil, err
+	}
+	return labels, nil
 }
